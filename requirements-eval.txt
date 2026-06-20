@@ -1,0 +1,14 @@
+# Generation eval.
+# DEFAULT path = local LLM judge (eval/generation_metrics.py): faithfulness, answer_relevancy,
+# context_precision, context_recall scored by the local Ollama model. Needs nothing beyond the
+# core stack — fully offline.
+-r requirements.txt
+
+# Optional cloud judge (Gemini) for when on a network with a key (not used by default):
+google-genai==2.8.0
+
+# RAGAS is optional and was INCOMPATIBLE in this offline env: ragas 0.4.3 imports
+# `langchain_community.chat_models.vertexai.ChatVertexAI`, removed under langchain-core 1.x.
+# To use RAGAS proper, pin a compatible stack (e.g. langchain-core<1, langchain-community~=0.3)
+# in a separate venv. The local-judge path above needs none of this.
+# ragas==0.4.3

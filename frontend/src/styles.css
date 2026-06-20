@@ -1,0 +1,116 @@
+:root {
+  --bg: #0f1115;
+  --panel: #181b22;
+  --panel-2: #1f242d;
+  --text: #e6e8ec;
+  --muted: #9aa3b2;
+  --accent: #6ea8fe;
+  --cite: #ffd166;
+  --good: #4ade80;
+  --bad: #f87171;
+  --border: #2a2f3a;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  line-height: 1.5;
+}
+
+.app {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 32px 20px 64px;
+}
+
+header h1 {
+  margin: 0 0 4px;
+  font-size: 1.8rem;
+}
+.sub { color: var(--muted); margin: 0 0 24px; font-size: 0.9rem; }
+
+.ask { display: flex; gap: 8px; }
+.ask input {
+  flex: 1;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 1rem;
+}
+.ask input:focus { outline: 1px solid var(--accent); }
+.ask button {
+  padding: 12px 20px;
+  border-radius: 10px;
+  border: none;
+  background: var(--accent);
+  color: #0a0d12;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ask button:disabled { opacity: 0.6; cursor: default; }
+
+.error {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #2a1416;
+  color: var(--bad);
+  border: 1px solid #43201f;
+}
+
+.result { margin-top: 24px; display: grid; gap: 20px; }
+
+.answer {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--good);
+  border-radius: 12px;
+  padding: 16px 18px;
+}
+.answer.refused { border-left-color: var(--bad); }
+.answer h2 { margin: 0 0 8px; font-size: 1rem; color: var(--muted); }
+.badge {
+  font-size: 0.7rem;
+  background: var(--bad);
+  color: #0a0d12;
+  padding: 2px 8px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+.cite { color: var(--cite); font-weight: 600; }
+.citations { color: var(--muted); font-size: 0.85rem; margin: 10px 0 0; }
+
+.chunks h2 { font-size: 1rem; color: var(--muted); margin: 0 0 10px; }
+.chunk {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.chunk.cited { border-color: var(--cite); }
+.chunk-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.chunk-head .cid { color: var(--cite); font-weight: 700; }
+.chunk-head .doc { flex: 1; }
+.chunk-head .score { font-variant-numeric: tabular-nums; }
+.chunk-text {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #c7cdd8;
+  white-space: pre-wrap;
+  max-height: 9.5em;
+  overflow: auto;
+}

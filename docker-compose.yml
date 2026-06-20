@@ -1,0 +1,27 @@
+# Local dev: Postgres+pgvector in a container. Ollama runs NATIVELY on the host
+# (so it can use the RTX 4050), and the FastAPI app runs natively in dev (so
+# torch/sentence-transformers see CUDA). See README for the run loop.
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.3-pg17
+    container_name: rag-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Applied automatically on first init of an empty volume:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/00_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
