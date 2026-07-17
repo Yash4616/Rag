@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     # Chunking
     chunk_tokens: int = 900
     chunk_overlap: int = 135
+    strip_boilerplate: bool = True  # remove repeated header/footer/banner lines before chunking
 
     # Reranker (Phase 3)
     reranker_model: str = "BAAI/bge-reranker-v2-m3"

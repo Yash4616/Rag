@@ -10,6 +10,11 @@ and reports the refusal count on unanswerable queries. Both append to docs/EVAL_
 """
 from __future__ import annotations
 
+try:  # preload torch before pydantic native exts (Windows access-violation fix)
+    import torch  # noqa: F401
+except ModuleNotFoundError:
+    pass
+
 import argparse
 import asyncio
 from collections import defaultdict

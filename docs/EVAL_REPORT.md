@@ -1,94 +1,117 @@
 # Evaluation Report — Local RAG
 
-A retrieval-augmented generation system built **evaluation-first**: every retrieval and
-generation change is measured on a fixed labeled set before it's kept. Runs **100% locally**
-(no cloud dependency) on a 6 GB GPU.
+A retrieval-augmented generation system built **evaluation-first**: every retrieval and generation
+change is measured on a fixed labeled set before it's kept. Runs **100% locally** (no cloud
+dependency) on a 6 GB GPU.
 
 ## 1. System at a glance
 ```
-PDFs/markdown → token-aware chunking (900 tok / 15% overlap)
+PDFs/markdown → boilerplate strip → token-aware chunking (~900 tok / 15% overlap)
   → bge-m3 embeddings (1024-d, via Ollama) → Postgres + pgvector (HNSW cosine)
   → retrieval: dense → +BM25 +RRF(k=60) → +rerank (top-50→5)
   → generation: qwen2.5:7b, grounded answers with inline [#id] citations + refusal
   → FastAPI + React/TS demo UI
 ```
-Full architecture: [ARCHITECTURE.md](ARCHITECTURE.md). Raw run log: [EVAL_LOG.md](EVAL_LOG.md).
+Architecture: [ARCHITECTURE.md](ARCHITECTURE.md) · deep-dive: [TECHNICAL.md](TECHNICAL.md) ·
+raw log: [EVAL_LOG.md](EVAL_LOG.md).
 
-## 2. Stack & key decisions
-| Concern | Choice | Why |
-|---|---|---|
-| Embeddings | `bge-m3` (1024-d) via Ollama | strong multilingual dense; local |
-| Vector store | Postgres + pgvector 0.8, HNSW cosine | no extra DB; SQL is transparent |
-| Lexical | `bm25s` (persisted per embed_model) | fast, pure-local |
-| Fusion | Reciprocal Rank Fusion, k=60 | simple, robust rank combiner |
-| Reranker | **LLM reranker on qwen2.5:7b** | the HF cross-encoder CDN is firewall-blocked on this network; the LLM reranker keeps rerank fully local (cross-encoder path preserved in code) |
-| Generator | `qwen2.5:7b` via Ollama | fits 6 GB; good citation discipline |
-| Retrieval metrics | recall@k, MRR, NDCG (pure Python) | deterministic, no LLM |
-| Generation metrics | local LLM judge (faithfulness, answer relevancy, context precision/recall) | RAGAS 0.4.3 was import-incompatible with langchain-core 1.x here; metrics computed directly against the local judge |
-
-**The defining constraint:** the deployment network blocks HuggingFace's file CDN
-(`us.aws.cdn.hf.co`, AWS CloudFront) at the TCP layer. The project was therefore made fully
-local on Ollama — which doubles as the "everything local" story.
+## 2. Corpus & method
+- **Corpus:** 5 ML books/papers (Machine-Learning-Systems Vol1, Understanding ML Theory & Algorithms,
+  MLBOOK, + 2 small) → **1,721 chunks** after boilerplate stripping (**24,286** repeated header/footer
+  lines removed).
+- **Gold set:** 48 queries — 43 answerable (36 factoid, 5 paraphrase, 2 multi-hop) + 5 unanswerable —
+  every `gold_chunk_id` validated against real ingested chunks.
+- **Stack (all local):** bge-m3 embeddings (Ollama) · pgvector HNSW cosine · `bm25s` + RRF(k=60) ·
+  cross-encoder `bge-reranker-v2-m3` (GPU) reranker (LLM reranker also available) · `qwen2.5:7b`
+  generator · retrieval metrics in pure Python · generation metrics via a local `qwen2.5:7b` judge
+  (RAGAS 0.4.3 was import-incompatible with the resolved langchain-core 1.x).
 
 ## 3. Results
 
-### Retrieval (gold set: 24 answerable queries; bge-m3)
-| config | recall@1 | recall@3 | MRR | NDCG@10 |
-|---|---|---|---|---|
-| dense (baseline) | 0.708 | 0.896 | 0.847 | 0.879 |
-| hybrid (BM25+RRF) | 0.375 | 0.896 | 0.656 | 0.729 |
-| **hybrid + rerank** | **0.771** | **0.958** | **0.879** | **0.909** |
+### Retrieval (43 answerable queries; bge-m3 embeddings)
+| config | recall@1 | recall@3 | recall@5 | recall@10 | MRR | NDCG@10 |
+|---|---|---|---|---|---|---|
+| dense (baseline) | **0.616** | 0.860 | 0.884 | 0.930 | **0.753** | **0.799** |
+| hybrid (BM25+RRF) | 0.407 | 0.791 | 0.860 | 0.919 | 0.620 | 0.687 |
+| hybrid + rerank (cross-encoder) | 0.570 | **0.895** | **0.942** | **0.954** | 0.729 | 0.783 |
 
-### Generation (gold set: 24 answerable + 3 unanswerable; local qwen2.5:7b judge)
+Two different winners: **dense** leads top-1 ranking (R@1, MRR, NDCG@10); **hybrid + rerank** leads
+recall at every depth that feeds the generator (recall@3/5/10). The shipped config is hybrid + rerank —
+see Findings for why recall@5, not R@1, is the metric that matters for RAG.
+
+### Generation (43 answerable + 5 unanswerable; local qwen2.5:7b judge)
 | config | faithfulness | answer_relevancy | context_precision | context_recall | refusal |
 |---|---|---|---|---|---|
-| dense | 0.629 | 0.879 | 0.671 | 0.608 | **3/3** |
-| hybrid + rerank | _not measured_ | | | | — |
+| dense | 0.665 | 0.874 | 0.686 | 0.556 | 2/5 |
+| **hybrid + rerank** | **0.670** | **0.926** | **0.754** | **0.716** | **4/5** |
 
-> The `hybrid+rerank` generation row is the one unmeasured cell — the dev box's Docker/Ollama were
-> stopped before the (LLM-heavy, ~600-call) run finished. Reproduce with:
-> `python -m eval.run_eval --generation --config hybrid_rerank` once Docker + Ollama are up.
+Hybrid + rerank wins **every** generation metric — the retrieval recall advantage carries straight
+through to answer quality, and the effect is largest exactly where retrieval predicts it:
+context_recall (+0.16) and refusal (4/5 vs 2/5).
 
-recall@5 and recall@10 are saturated at 1.0 on this small corpus, so R@1 / MRR / NDCG are the
-discriminating retrieval metrics.
+## 4. Findings
+- **Dense is the strongest top-1 retriever** (R@1 0.616, MRR 0.753, NDCG@10 0.799 — best of the three).
+  bge-m3 puts the exact gold chunk first more often than any other config, carried by factoid queries
+  (factoid R@1 0.667).
+- **BM25/hybrid trades top-1 for coverage.** RRF fusion *lowers* R@1 (0.616→0.407 — lexical hits crowd
+  rank 1) while keeping recall competitive (recall@10 0.919). On its own it's the weakest config here;
+  its real job is to widen the candidate pool that reranking then reorders.
+- **The cross-encoder reranker wins recall@k for every k≥3** (R@3 0.895, R@5 0.942, R@10 0.954 — best
+  at each depth). It takes hybrid's wider net and reorders it so more gold chunks land in the top-5 the
+  generator actually reads, at a small cost to top-1/MRR versus pure dense.
+- **Reranking rescues paraphrase — dense's blind spot.** Dense paraphrase recall is *flat at 0.40
+  across all k*: it either ranks the paraphrase gold #1 or misses it entirely (3 of 5 never reach
+  top-10). Hybrid+rerank lifts paraphrase to R@1 0.60 / R@3 0.80 — the clearest single-type win and the
+  strongest argument for keeping the rerank stage.
+- **Which config ships: hybrid + rerank.** For a RAG generator the metric that matters is "is the gold
+  chunk in the top-5 context window" — recall@5 — where rerank leads 0.942 vs dense 0.884. Dense's R@1
+  edge doesn't help a generator that reads five chunks.
+- **Better retrieval carries through to generation — confirmed at 48-q:** hybrid+rerank beats dense on
+  all four judge metrics, with the biggest gaps in context_recall (0.556→0.716) and answer_relevancy
+  (0.874→0.926). The retrieval-side recall@5 advantage (0.884→0.942) is visible in the generated
+  answers, which is the whole thesis of the pipeline.
+- **Refusal is the soft spot:** dense refused only 2/5 out-of-corpus questions (tangentially-related
+  chunks tempt the model into answering); reranking's cleaner context lifts it to 4/5, but one
+  unanswerable still slipped through. A retrieval-score relevance gate before generation is the
+  clear next hardening step.
 
-## 4. What worked / findings
-- **Eval caught a regression.** Adding BM25+RRF *hurt* overall (R@1 0.71→0.38, MRR 0.85→0.66):
-  the corpus (C++ campus-prep handouts) repeats a boilerplate header on every page, so BM25 rewards
-  lexical overlap on boilerplate and pushes the right chunk down — factoid recall@1 collapsed
-  0.78→0.28 (it did help paraphrase, 0.50→0.75). Had we "assumed hybrid is better," this ships as a
-  regression. The harness prevented that.
-- **The reranker more than rescued it — it beat the baseline.** Reranking the fused pool gave the
-  best config overall (R@1 0.77, MRR 0.88, NDCG 0.91 vs dense 0.71 / 0.85 / 0.88): it cleaned up the
-  hybrid noise *and* lifted paraphrase to a perfect 1.0 — the standard cross-encoder-style win, here
-  from a local LLM doing pointwise relevance scoring.
-- **Refusal works.** All 3 out-of-corpus questions were correctly declined; answers carry inline
-  `[#id]` citations to the supporting chunks (verified end-to-end).
-- **Answers are relevant** (answer_relevancy ≈ 0.88); faithfulness/precision/recall sit mid-0.6,
-  consistent with a strict 7B self-judge plus some boilerplate noise in the retrieved top-5.
+> **Why the bigger gold set mattered.** On the earlier 22-query set the reranker appeared to win R@1
+> too (0.659 vs dense 0.636). At 43 queries that edge disappears — it was noise — and the durable
+> picture emerges: dense owns top-1/MRR/NDCG, the reranker owns recall@k and paraphrase. Doubling the
+> gold set didn't just tighten the numbers, it *flipped a headline conclusion*. That is the whole
+> argument for measuring rather than assuming.
+>
+> **A note from a prior corpus (instructive).** An earlier run on a tiny 40-chunk C++ handout set
+> showed recall@5/@10 saturating at 1.0, where the LLM reranker edged the cross-encoder (R@1 0.77 vs
+> 0.67). Corpus size *and* gold-set size both move the verdict — exactly why every config here is run,
+> not guessed.
 
 ## 5. Honest limitations
-- **Tiny corpus / gold set.** 8 documents → 40 chunks; 24 answerable + 3 unanswerable queries.
-  recall@5/@10 saturate and per-type n is small, so per-type numbers are noisy. Treat these as a
-  working proof of the pipeline, not domain-general results. Expanding the corpus is one drop into
-  `data/raw/` + re-ingest.
-- **Domain mismatch.** The current corpus is C++ handouts, not the intended ML/robotics papers;
-  swap the corpus before drawing portfolio conclusions.
-- **Self-judge bias.** The generation judge is the *same* local model family that generates the
-  answers; this inflates relevancy and adds noise. A stronger, independent judge (Gemini / RAGAS
-  proper) is wired-but-disabled, pending a network that can reach it.
-- **LLM reranker ≠ cross-encoder.** It's a pointwise relevance proxy, slower than a true
-  cross-encoder, and only scores the top `rerank_pool` candidates.
-- **Latency.** On 6 GB VRAM the reranker + judge are sequential LLM calls, so a full generation-eval
-  run is minutes, not seconds. Fine for a demo; not tuned for throughput.
+- **Modest gold set.** 43 answerable / 5 unanswerable (doubled from 25). Per-type n is still small
+  (2 multi-hop, 5 paraphrase), so type-level numbers are directional — the ALL-query metrics are the
+  reliable ones. ~100 queries would tighten per-type confidence.
+- **Self-judge bias.** The generation judge is the same local model family as the generator, which
+  inflates relevancy and adds noise; a stronger independent judge (Gemini / RAGAS) is wired-but-disabled
+  pending network access.
+- **Refusal robustness.** 2/3 on dense (see findings) — needs a relevance threshold / gate.
+- **Boilerplate stripping is heuristic.** It removed 24,286 short repeated lines generically (no
+  corpus-specific rules); it can occasionally drop a short repeated heading. Content was verified intact.
+- **Latency.** On 6 GB VRAM the LLM judge is sequential; a full generation-eval run is minutes.
 
-## 6. Reproduce
+## 6. Engineering notes (Windows / local)
+Non-obvious fixes that make the local stack run: psycopg async needs `WindowsSelectorEventLoopPolicy`;
+the uvicorn CLI forces an incompatible loop so the app launches via `python -m app.api.main`; torch
+must be imported before pydantic (else a native access-violation); the sentence-transformers
+`CrossEncoder` segfaults so the reranker runs on raw transformers; PDF NUL bytes are sanitized for
+Postgres; Ollama calls retry transient drops. Details in [TECHNICAL.md](TECHNICAL.md) §11.
+
+## 7. Reproduce
 ```bash
-docker compose up -d            # Postgres + pgvector
-ollama pull qwen2.5:7b bge-m3   # generator + embedder (Ollama registry)
+docker compose up -d
+ollama pull qwen2.5:7b bge-m3
 cp .env.example .env
-python -m app.ingest.pipeline   # data/raw → chunks → pgvector + BM25
+python -m app.ingest.pipeline
 python -m eval.run_eval --retrieval  --config hybrid_rerank
 python -m eval.run_eval --generation --config hybrid_rerank
 ```
-Demo UI: `python -m app.api.main` (API) + `cd frontend && npm install && npm run dev` (UI).
+Demo UI: `python -m app.api.main` + `cd frontend && npm install && npm run dev`.

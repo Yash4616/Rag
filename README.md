@@ -4,15 +4,17 @@ A portfolio-grade Retrieval-Augmented Generation system, built **evaluation-firs
 retrieval/generation change is proven with numbers on a fixed labeled set before it's kept.
 Runs **100% locally** on a 6 GB GPU via Ollama — no cloud dependency.
 
-> Status: **Phases 1–4 complete with measured numbers** (see [docs/EVAL_LOG.md](docs/EVAL_LOG.md)
-> and [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)); Phase 5 demo UI included.
+> Status: **Phases 1–5 complete with measured numbers** on a 5-book ML corpus (1,721 chunks) and a
+> 48-query validated gold set — see [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md) (headline) and
+> [docs/EVAL_LOG.md](docs/EVAL_LOG.md) (raw, append-only). Best config `hybrid+rerank`:
+> recall@5 0.94 / recall@10 0.95 (n=43); dense baseline holds best top-1 (R@1 0.62, MRR 0.75).
 
 ## Stack
 - **Generation:** Ollama `qwen2.5:7b` (grounded answers, inline `[#id]` citations, explicit refusal)
 - **Embeddings:** `bge-m3` (1024-d) — **via Ollama by default** (no HuggingFace download)
 - **Store:** PostgreSQL + pgvector 0.8, HNSW cosine
 - **Retrieval:** dense → +BM25 (`bm25s`) +RRF(k=60) → +rerank (top-50→5)
-- **Reranker:** LLM reranker on `qwen2.5:7b` by default (HF cross-encoder path preserved for networks that can reach HF)
+- **Reranker:** cross-encoder `bge-reranker-v2-m3` by default (raw transformers, GPU); LLM reranker on `qwen2.5:7b` as a no-HF fallback (`RERANK_BACKEND=ollama`)
 - **API/UI:** FastAPI (async psycopg3) + React/TS (Vite)
 - **Eval:** recall@k / MRR / NDCG (pure Python) + 4 generation metrics via a local LLM judge
 
@@ -31,10 +33,11 @@ python -m venv .venv
 Copy-Item .env.example .env        # already configured for the fully-local path
 docker compose up -d               # Postgres + pgvector (schema auto-applies)
 ```
-> The default `.env` uses Ollama for embeddings (`EMBED_PROVIDER=ollama`) and the LLM reranker
-> (`RERANK_BACKEND=ollama`), so **no HuggingFace / torch download is required**. To use the
-> canonical sentence-transformers `bge-m3` + cross-encoder instead (needs HF reachable), set
-> `EMBED_PROVIDER=bge_m3` and `RERANK_BACKEND=cross_encoder`, or point them at local model folders.
+> The default `.env` uses Ollama for embeddings (`EMBED_PROVIDER=ollama` — no HF download) and the
+> cross-encoder reranker (`RERANK_BACKEND=cross_encoder`), which needs the `bge-reranker-v2-m3`
+> weights from HuggingFace (or a local folder via `RERANKER_MODEL=models/bge-reranker-v2-m3`,
+> downloadable with `curl -L -C - --retry-all-errors`). On a network that can't reach HF at all,
+> set `RERANK_BACKEND=ollama` to use the LLM reranker — fully HF-free, measurably close behind.
 
 ## Run
 ```powershell
@@ -78,7 +81,7 @@ cloudflared tunnel --url http://localhost:8000      # public URL for the API
 
 ## Test
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q     # 34 tests (chunker, prompt, metrics, RRF, judges)
+.\.venv\Scripts\python.exe -m pytest -q     # 41 tests (chunker, cleaner, prompt, metrics, RRF, judges, retry)
 .\.venv\Scripts\ruff.exe check .
 ```
 

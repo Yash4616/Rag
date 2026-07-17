@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+import time
 from collections.abc import AsyncIterator, Iterator
 
 import psycopg
@@ -45,10 +46,26 @@ def get_pool() -> AsyncConnectionPool:
     return _pool
 
 
-async def open_pool() -> None:
-    pool = get_pool()
-    await pool.open()
-    await pool.wait()
+async def open_pool(attempts: int = 3) -> None:
+    """Open the pool, retrying if Postgres is briefly unreachable at startup (Docker booting)."""
+    global _pool
+    from psycopg_pool import PoolTimeout
+
+    last: Exception | None = None
+    for attempt in range(attempts):
+        pool = get_pool()
+        try:
+            await pool.open()
+            await pool.wait(timeout=20)
+            return
+        except PoolTimeout as exc:
+            last = exc
+            await pool.close()
+            _pool = None
+            if attempt < attempts - 1:
+                await asyncio.sleep(3)
+    assert last is not None
+    raise last
 
 
 async def close_pool() -> None:
@@ -64,9 +81,23 @@ async def connection() -> AsyncIterator[AsyncConnection]:
         yield conn
 
 
+def _sync_connect(attempts: int = 5, base_delay: float = 2.0) -> Connection:
+    """Open a sync connection, retrying a transient Postgres outage (Docker restart / sleep)."""
+    last: psycopg.OperationalError | None = None
+    for attempt in range(attempts):
+        try:
+            return psycopg.connect(settings.postgres_dsn, connect_timeout=10)
+        except psycopg.OperationalError as exc:
+            last = exc
+            if attempt < attempts - 1:
+                time.sleep(base_delay * (attempt + 1))
+    assert last is not None
+    raise last
+
+
 @contextlib.contextmanager
 def sync_connection() -> Iterator[Connection]:
-    """Plain sync connection for the batch ingest script."""
-    with psycopg.connect(settings.postgres_dsn) as conn:
+    """Plain sync connection for the batch ingest script (with connect-retry)."""
+    with _sync_connect() as conn:
         register_vector(conn)
         yield conn

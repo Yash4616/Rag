@@ -28,7 +28,9 @@ class OllamaEmbedder:
         self.batch_size = batch_size
 
     def _embed(self, texts: list[str]) -> np.ndarray:
-        resp = self._client.embed(model=self.model, input=texts)
+        from app.ollama_client import with_retry
+
+        resp = with_retry(lambda: self._client.embed(model=self.model, input=texts))
         return l2_normalize(np.asarray(resp["embeddings"], dtype=np.float32))
 
     def embed_documents(self, texts: list[str]) -> np.ndarray:

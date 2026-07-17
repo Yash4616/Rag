@@ -1,81 +1,135 @@
 # EVAL_LOG
 
-Append-only record of measured numbers per phase/config. Every later phase must beat the
-baseline. Each entry is written by `eval.run_eval`.
+Append-only record of measured numbers per config, written by `eval.run_eval`.
 
 ---
 
-## Phase 1 — Naive dense end-to-end
-No metrics (by design). Establishes the pipeline:
-`load (PDF+md) -> token-aware chunk (900 tok / 15% overlap) -> bge-m3 (1024d, Ollama) ->
-pgvector HNSW cosine -> dense top-k -> qwen2.5:7b grounded+cited generation`.
+## Corpus & setup (current)
+**Corpus:** 5 ML books/papers (Machine-Learning-Systems Vol1, Understanding ML Theory & Algorithms,
+MLBOOK, + 2 small) → **1,721 chunks** after boilerplate stripping (**24,286** repeated header/footer
+lines removed). **Gold set:** **48 queries** (43 answerable: 36 factoid, 5 paraphrase, 2 multi-hop;
+5 unanswerable). **Embeddings:** bge-m3 via Ollama. **Reranker:** cross-encoder `bge-reranker-v2-m3`
+(GPU) by default. **Judge:** qwen2.5:7b (local).
+
+> Earlier runs were on a smaller 25-q gold set / a C++ handout corpus; they live in git history.
+> The numbers below are the current ML corpus, 48-query gold set.
 
 ## How to reproduce
 ```bash
-python -m eval.run_eval --retrieval  --config dense          # then hybrid, hybrid_rerank
-python -m eval.run_eval --generation --config hybrid_rerank  # local LLM judge + refusal count
+python -m eval.run_eval --retrieval  --config dense        # then hybrid, hybrid_rerank
+python -m eval.run_eval --generation --config hybrid_rerank
 ```
-
-## Setup for the numbers below
-Corpus: 8 C++ campus-prep handouts → **40 chunks**. Gold set: **27 queries** (24 answerable:
-18 factoid, 4 paraphrase, 2 multi-hop; 3 unanswerable). Embeddings: `bge-m3` via Ollama.
-Reranker: LLM (`qwen2.5:7b`) — the HF cross-encoder CDN is firewall-blocked on this network,
-so rerank is local. Generation judge: `qwen2.5:7b` (local).
 
 <!-- measured entries appended below by run_eval -->
 
-### Retrieval — `dense` — 2026-06-19 15:44
-goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 24
+### Retrieval — `dense` — 2026-06-20 21:54
+goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 22
 
 | config / type | n | recall@1 | recall@3 | recall@5 | recall@10 | mrr | ndcg@10 |
 |---|---|---|---|---|---|---|---|
-| ALL | 24 | 0.7083 | 0.8958 | 1.0000 | 1.0000 | 0.8472 | 0.8794 |
-| factoid | 18 | 0.7778 | 0.9444 | 1.0000 | 1.0000 | 0.8657 | 0.8996 |
-| multi_hop | 2 | 0.5000 | 0.7500 | 1.0000 | 1.0000 | 1.0000 | 0.9252 |
-| paraphrase | 4 | 0.5000 | 0.7500 | 1.0000 | 1.0000 | 0.6875 | 0.7654 |
+| ALL | 22 | 0.6364 | 0.8182 | 0.8182 | 0.9091 | 0.7338 | 0.7793 |
+| factoid | 18 | 0.7222 | 0.8889 | 0.8889 | 1.0000 | 0.8135 | 0.8584 |
+| multi_hop | 1 | 0.0000 | 1.0000 | 1.0000 | 1.0000 | 0.5000 | 0.6934 |
+| paraphrase | 3 | 0.3333 | 0.3333 | 0.3333 | 0.3333 | 0.3333 | 0.3333 |
 
-### Retrieval — `hybrid` — 2026-06-19 15:44
-goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 24
-
-| config / type | n | recall@1 | recall@3 | recall@5 | recall@10 | mrr | ndcg@10 |
-|---|---|---|---|---|---|---|---|
-| ALL | 24 | 0.3750 | 0.8958 | 0.9583 | 0.9583 | 0.6562 | 0.7286 |
-| factoid | 18 | 0.2778 | 0.8889 | 0.9444 | 0.9444 | 0.5694 | 0.6655 |
-| multi_hop | 2 | 0.5000 | 0.7500 | 1.0000 | 1.0000 | 1.0000 | 0.9386 |
-| paraphrase | 4 | 0.7500 | 1.0000 | 1.0000 | 1.0000 | 0.8750 | 0.9077 |
-
-### Retrieval — `hybrid_rerank` — 2026-06-19 22:05
-goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 24
+### Retrieval — `hybrid` — 2026-06-20 21:54
+goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 22
 
 | config / type | n | recall@1 | recall@3 | recall@5 | recall@10 | mrr | ndcg@10 |
 |---|---|---|---|---|---|---|---|
-| ALL | 24 | 0.7708 | 0.9583 | 1.0000 | 1.0000 | 0.8785 | 0.9086 |
-| factoid | 18 | 0.7778 | 0.9444 | 1.0000 | 1.0000 | 0.8657 | 0.8996 |
-| multi_hop | 2 | 0.2500 | 1.0000 | 1.0000 | 1.0000 | 0.7500 | 0.8066 |
-| paraphrase | 4 | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| ALL | 22 | 0.5000 | 0.8409 | 0.9318 | 0.9545 | 0.6871 | 0.7529 |
+| factoid | 18 | 0.5556 | 0.8889 | 0.9444 | 0.9444 | 0.7148 | 0.7728 |
+| multi_hop | 1 | 0.0000 | 0.5000 | 0.5000 | 1.0000 | 0.5000 | 0.5912 |
+| paraphrase | 3 | 0.3333 | 0.6667 | 1.0000 | 1.0000 | 0.5833 | 0.6872 |
 
-### Generation — `dense` — 2026-06-19 15:08
+### Retrieval — `hybrid_rerank` — 2026-06-20 21:56
+goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 22
+
+| config / type | n | recall@1 | recall@3 | recall@5 | recall@10 | mrr | ndcg@10 |
+|---|---|---|---|---|---|---|---|
+| ALL | 22 | 0.6591 | 0.9091 | 0.9545 | 0.9545 | 0.7992 | 0.8352 |
+| factoid | 18 | 0.6667 | 0.8889 | 0.9444 | 0.9444 | 0.7917 | 0.8308 |
+| multi_hop | 1 | 0.5000 | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 0.9197 |
+| paraphrase | 3 | 0.6667 | 1.0000 | 1.0000 | 1.0000 | 0.7778 | 0.8333 |
+
+### Generation — `dense` — 2026-06-20 22:23
 goldset: `eval/datasets/goldset.jsonl` · judge: `qwen2.5:7b` (local)
 
 | metric | value |
 |---|---|
-| faithfulness | 0.6292 |
-| answer_relevancy | 0.8792 |
-| context_precision | 0.6708 |
-| context_recall | 0.6083 |
-| answerable n | 24 |
+| faithfulness | 0.6364 |
+| answer_relevancy | 0.8864 |
+| context_precision | 0.6818 |
+| context_recall | 0.5136 |
+| answerable n | 22 |
+
+refusal: 2/3 unanswerable correctly refused
+
+### Generation — `hybrid_rerank` — 2026-06-20 22:51
+goldset: `eval/datasets/goldset.jsonl` · judge: `qwen2.5:7b` (local)
+
+| metric | value |
+|---|---|
+| faithfulness | 0.6182 |
+| answer_relevancy | 0.8636 |
+| context_precision | 0.6682 |
+| context_recall | 0.6955 |
+| answerable n | 22 |
 
 refusal: 3/3 unanswerable correctly refused
 
-### Comparison + interpretation
-| config (24q, ALL) | recall@1 | MRR | NDCG@10 |
-|---|---|---|---|
-| dense (baseline) | 0.708 | 0.847 | 0.879 |
-| hybrid (BM25+RRF) | 0.375 | 0.656 | 0.729 |
-| **hybrid + rerank** | **0.771** | **0.879** | **0.909** |
+### Retrieval — `dense` — 2026-06-20 23:00
+goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 43
 
-Dense is a strong baseline; **hybrid regresses it** (repeated handout boilerplate feeds BM25 noise →
-factoid R@1 0.78→0.28); the **LLM reranker beats the baseline** (R@1 0.771, MRR 0.879), restoring
-factoid order and lifting paraphrase to 1.0. Generation: answer_relevancy 0.88, faithfulness 0.63,
-**refusal 3/3**. `hybrid_rerank` generation is the one unmeasured cell (run
-`--generation --config hybrid_rerank` with services up). Full write-up: docs/EVAL_REPORT.md.
+| config / type | n | recall@1 | recall@3 | recall@5 | recall@10 | mrr | ndcg@10 |
+|---|---|---|---|---|---|---|---|
+| ALL | 43 | 0.6163 | 0.8605 | 0.8837 | 0.9302 | 0.7533 | 0.7991 |
+| factoid | 36 | 0.6667 | 0.9167 | 0.9444 | 1.0000 | 0.8026 | 0.8519 |
+| multi_hop | 2 | 0.2500 | 1.0000 | 1.0000 | 1.0000 | 0.7500 | 0.8467 |
+| paraphrase | 5 | 0.4000 | 0.4000 | 0.4000 | 0.4000 | 0.4000 | 0.4000 |
+
+### Retrieval — `hybrid` — 2026-06-20 23:00
+goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 43
+
+| config / type | n | recall@1 | recall@3 | recall@5 | recall@10 | mrr | ndcg@10 |
+|---|---|---|---|---|---|---|---|
+| ALL | 43 | 0.4070 | 0.7907 | 0.8605 | 0.9186 | 0.6198 | 0.6874 |
+| factoid | 36 | 0.4167 | 0.8333 | 0.8889 | 0.9444 | 0.6223 | 0.7026 |
+| multi_hop | 2 | 0.2500 | 0.5000 | 0.5000 | 0.7500 | 0.7500 | 0.6022 |
+| paraphrase | 5 | 0.4000 | 0.6000 | 0.8000 | 0.8000 | 0.5500 | 0.6123 |
+
+### Retrieval — `hybrid_rerank` — 2026-06-20 23:03
+goldset: `eval/datasets/goldset.jsonl` · embed_model: `bge-m3` · answerable queries: 43
+
+| config / type | n | recall@1 | recall@3 | recall@5 | recall@10 | mrr | ndcg@10 |
+|---|---|---|---|---|---|---|---|
+| ALL | 43 | 0.5698 | 0.8953 | 0.9419 | 0.9535 | 0.7287 | 0.7831 |
+| factoid | 36 | 0.5833 | 0.9167 | 0.9722 | 0.9722 | 0.7361 | 0.7957 |
+| multi_hop | 2 | 0.2500 | 0.7500 | 0.7500 | 1.0000 | 0.7500 | 0.7625 |
+| paraphrase | 5 | 0.6000 | 0.8000 | 0.8000 | 0.8000 | 0.6667 | 0.7000 |
+
+### Generation — `hybrid_rerank` — 2026-07-17 21:33
+goldset: `eval/datasets/goldset.jsonl` · judge: `qwen2.5:7b` (local)
+
+| metric | value |
+|---|---|
+| faithfulness | 0.6698 |
+| answer_relevancy | 0.9256 |
+| context_precision | 0.7535 |
+| context_recall | 0.7163 |
+| answerable n | 43 |
+
+refusal: 4/5 unanswerable correctly refused
+
+### Generation — `dense` — 2026-07-17 22:05
+goldset: `eval/datasets/goldset.jsonl` · judge: `qwen2.5:7b` (local)
+
+| metric | value |
+|---|---|
+| faithfulness | 0.6651 |
+| answer_relevancy | 0.8744 |
+| context_precision | 0.686 |
+| context_recall | 0.5558 |
+| answerable n | 43 |
+
+refusal: 2/5 unanswerable correctly refused

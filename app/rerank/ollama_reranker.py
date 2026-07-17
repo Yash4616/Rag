@@ -49,17 +49,21 @@ class OllamaReranker:
         self.max_chars = max_chars
 
     def _score(self, query: str, text: str) -> float:
+        from app.ollama_client import with_retry
+
         snippet = " ".join(text.split())[: self.max_chars]
-        resp = self._client.chat(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": _SYSTEM},
-                {
-                    "role": "user",
-                    "content": f"QUERY: {query}\n\nPASSAGE: {snippet}\n\nScore (0-10):",
-                },
-            ],
-            options={"temperature": 0.0, "num_predict": 6},
+        resp = with_retry(
+            lambda: self._client.chat(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": _SYSTEM},
+                    {
+                        "role": "user",
+                        "content": f"QUERY: {query}\n\nPASSAGE: {snippet}\n\nScore (0-10):",
+                    },
+                ],
+                options={"temperature": 0.0, "num_predict": 6},
+            )
         )
         return parse_score(resp["message"]["content"])
 

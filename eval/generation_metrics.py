@@ -99,13 +99,17 @@ class LocalJudge:
         self.model = model or settings.ollama_llm_model
 
     def _rate(self, system: str, user: str) -> float:
-        resp = self._client.chat(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            options={"temperature": 0.0, "num_predict": 6},
+        from app.ollama_client import with_retry
+
+        resp = with_retry(
+            lambda: self._client.chat(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                options={"temperature": 0.0, "num_predict": 6},
+            )
         )
         return parse_0_10(resp["message"]["content"])
 

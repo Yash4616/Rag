@@ -240,10 +240,13 @@ score-based), so it robustly fuses heterogeneous scorers (cosine vs BM25) withou
 A `Reranker` `Protocol`: `rerank(query, candidates, top_n) -> list[Candidate]` (mutates `score`/`rank`).
 Two interchangeable backends (`rerank_backend`):
 
-- **`CrossEncoderReranker`** (`cross_encoder.py`) — sentence-transformers `CrossEncoder(BAAI/bge-reranker-v2-m3)`,
-  `max_length=512`, GPU→CPU. The canonical cross-encoder. **Requires a HuggingFace download.**
-- **`OllamaReranker`** (`ollama_reranker.py`) — **default in this deployment** because the HF reranker CDN
-  is firewall-blocked. Pointwise LLM relevance: for each of the top `rerank_pool` (=20) fused candidates,
+- **`CrossEncoderReranker`** (`cross_encoder.py`) — **default.** `bge-reranker-v2-m3` on **raw
+  transformers** (`AutoModelForSequenceClassification`, `max_length=512`, GPU→CPU fallback) — *not*
+  the sentence-transformers `CrossEncoder` wrapper, which segfaults on this box (see §11). Weights
+  load from a local folder (`RERANKER_MODEL=models/bge-reranker-v2-m3`, fetched once via
+  `curl -L -C - --retry-all-errors`), so runtime is HF-offline (`HF_HUB_OFFLINE=1`).
+- **`OllamaReranker`** (`ollama_reranker.py`) — HF-free fallback (`RERANK_BACKEND=ollama`).
+  Pointwise LLM relevance: for each of the top `rerank_pool` (=20) fused candidates,
   prompt `qwen2.5:7b` to output a 0–10 relevance score (`num_predict=6`, temperature 0, passage truncated
   to 1200 chars), parsed via regex and clamped. Candidates are re-sorted by score; top-`n` returned.
   Slower than a cross-encoder (one LLM call per candidate) but fully local; no HF dependency.
@@ -410,9 +413,23 @@ judge (Gemini, or RAGAS proper) on a networked machine, swap `LocalJudge`.
    **per-query connection acquisition** in the eval loops (so a fresh, validated connection is used each query).
 4. **HuggingFace file CDN firewall-blocked.** `us.aws.cdn.hf.co` (AWS CloudFront) is unreachable at the TCP
    layer on the deployment network (DNS resolves; port 443 refused) for every tool; `hf-mirror.com` is also
-   unreachable. Fix: the **fully-local Ollama path** — `bge-m3` embeddings + `qwen2.5:7b` LLM reranker +
-   the approximate tokenizer fallback — so ingest/query/eval need zero HF access. The HF cross-encoder and
-   sentence-transformers paths are preserved in code for networks that can reach HF.
+   unreachable. Fix: `bge-m3` embeddings via Ollama (zero HF at ingest/query), and the reranker weights
+   fetched **once** with `curl -L -C - --retry-all-errors` into `models/bge-reranker-v2-m3/` — runtime
+   then runs `HF_HUB_OFFLINE=1`. The `qwen2.5:7b` LLM reranker remains as a fully HF-free fallback.
+5. **torch × pydantic import-order access violation (0xC0000005).** Importing torch *after* pydantic's
+   native extensions crashes the process on this box. Fix: a guarded `import torch` at the very top of
+   every torch-touching entrypoint (`eval/run_eval.py`, `app/api/main.py`, `app/ingest/pipeline.py`),
+   plus `KMP_DUPLICATE_LIB_OK=TRUE` for the duplicate-OpenMP conflict.
+6. **sentence-transformers `CrossEncoder` segfaults** (same access-violation class) even with correct
+   import order. Fix: the reranker is reimplemented directly on raw `transformers`
+   (`AutoModelForSequenceClassification` + sigmoid), which runs cleanly on GPU. §6.4.
+7. **PDF NUL/control bytes.** Postgres `TEXT` rejects `0x00`; several PDFs contain NUL and control
+   characters. Fix: `loaders.sanitize()` strips `[\x00-\x08\x0b\x0c\x0e-\x1f]` at load time.
+8. **Local services drop mid-run** (Docker Desktop / Ollama quit or machine sleeps; long eval runs died
+   repeatedly). Fixes: every Ollama call wrapped in `with_retry` (exponential backoff on
+   connection-class errors, `app/ollama_client.py`); sync DB connect + async pool-open retries
+   (`app/db.py`); **incremental batched ingest** (embed + insert + commit per 128-chunk batch) so a
+   crash keeps completed work.
 
 ---
 

@@ -1,10 +1,18 @@
 """Load PDFs and markdown/text from data/raw into Documents."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 SUPPORTED = {".pdf", ".md", ".markdown", ".txt"}
+
+# Strip NUL and other C0 control chars (PostgreSQL TEXT rejects 0x00); keep \t \n \r.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def sanitize(text: str) -> str:
+    return _CONTROL_CHARS.sub("", text)
 
 
 @dataclass
@@ -38,7 +46,7 @@ def load_documents(raw_dir: str) -> list[Document]:
         if not path.is_file() or path.suffix.lower() not in SUPPORTED:
             continue
         text = load_pdf(path) if path.suffix.lower() == ".pdf" else load_text(path)
-        text = text.strip()
+        text = sanitize(text).strip()
         if not text:
             continue
         doc_id = str(path.relative_to(root)).replace("\\", "/")

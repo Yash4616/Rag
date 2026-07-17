@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+try:  # preload torch before pydantic native exts (Windows access-violation fix)
+    import torch  # noqa: F401
+except ModuleNotFoundError:
+    pass
+
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 

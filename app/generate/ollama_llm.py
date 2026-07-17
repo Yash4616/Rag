@@ -20,9 +20,13 @@ class OllamaGenerator:
         self.num_ctx = num_ctx or settings.gen_num_ctx
 
     def generate(self, messages: list[dict[str, str]]) -> str:
-        resp = self._client.chat(
-            model=self.model,
-            messages=messages,
-            options={"temperature": self.temperature, "num_ctx": self.num_ctx},
+        from app.ollama_client import with_retry
+
+        resp = with_retry(
+            lambda: self._client.chat(
+                model=self.model,
+                messages=messages,
+                options={"temperature": self.temperature, "num_ctx": self.num_ctx},
+            )
         )
         return resp["message"]["content"].strip()
