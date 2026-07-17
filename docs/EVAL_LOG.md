@@ -11,8 +11,10 @@ lines removed). **Gold set:** **48 queries** (43 answerable: 36 factoid, 5 parap
 5 unanswerable). **Embeddings:** bge-m3 via Ollama. **Reranker:** cross-encoder `bge-reranker-v2-m3`
 (GPU) by default. **Judge:** qwen2.5:7b (local).
 
-> Earlier runs were on a smaller 25-q gold set / a C++ handout corpus; they live in git history.
-> The numbers below are the current ML corpus, 48-query gold set.
+> This log is **append-only**; entries are kept in run order as a faithful history.
+> Entries dated **2026-06-20 with n=22** are the earlier 25-query gold set — superseded by the
+> 48-query (n=43) runs below them, which are the current headline numbers. Runs on the even older
+> C++ handout corpus live in git history only.
 
 ## How to reproduce
 ```bash

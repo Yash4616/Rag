@@ -90,6 +90,7 @@ cloudflared tunnel --url http://localhost:8000      # public URL for the API
 3. Hybrid (BM25+RRF) + rerank · 4. Citations + generation metrics + refusal ·
 5. Local demo UI + report.
 
+**The story — what/why/constraints/findings: [docs/ABOUT.md](docs/ABOUT.md)** ·
 Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Technical deep-dive:
 [docs/TECHNICAL.md](docs/TECHNICAL.md) · Results: [docs/EVAL_LOG.md](docs/EVAL_LOG.md) ·
 Report: [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md).

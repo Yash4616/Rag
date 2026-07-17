@@ -4,7 +4,7 @@ A precise, implementation-level description of the system: components, data flow
 SQL, the evaluation methodology, design decisions, and the runtime bugs that were fixed.
 
 - **Language / stack:** Python 3.12, FastAPI (async), PostgreSQL + pgvector, React + TypeScript (Vite).
-- **Models (all local via Ollama):** `bge-m3` (embeddings, 1024-d), `qwen2.5:7b` (generation + LLM reranker + eval judge).
+- **Models (all local):** `bge-m3` (embeddings, 1024-d, via Ollama), `qwen2.5:7b` (generation + eval judge + fallback LLM reranker, via Ollama), `bge-reranker-v2-m3` (default cross-encoder reranker, raw transformers on GPU).
 - **Design ethos:** thin, readable, own code for the core pipeline (no LangChain orchestration); libraries only for embeddings/reranker/eval primitives.
 
 ---
@@ -59,9 +59,11 @@ overridable via environment / `.env` (case-insensitive). Notable fields:
 | `chunk_tokens` / `chunk_overlap` | `900` / `135` | chunk budget / overlap |
 | `hnsw_ef_search` | `100` | pgvector HNSW search breadth |
 
-The shipped `.env` (copied from `.env.example`) selects the **fully-local** path: `EMBED_PROVIDER=ollama`,
-`RERANK_BACKEND=ollama`. To use the canonical HF models (when the network can reach HuggingFace),
-set `EMBED_PROVIDER=bge_m3` and `RERANK_BACKEND=cross_encoder`.
+The shipped `.env` (copied from `.env.example`) selects `EMBED_PROVIDER=ollama` (embeddings without
+any HF download) and `RERANK_BACKEND=cross_encoder` — the eval-winning reranker — with
+`RERANKER_MODEL` pointable at a local weights folder (`models/bge-reranker-v2-m3`) so runtime stays
+HF-offline. On a network that cannot fetch the weights at all, `RERANK_BACKEND=ollama` switches to
+the HF-free LLM reranker.
 
 ---
 
@@ -164,12 +166,20 @@ without loading a model.
 
 `run_ingest()`:
 1. `get_embedder()` (provider from config).
-2. `load_documents()` → chunk every doc → flat list of `(doc_id, source_path, chunk_index, text, token_count)`.
-3. `embedder.embed_documents(texts)` → `(n, 1024)` float32 (asserts dim == `EMBED_DIM`).
-4. **Idempotent upsert:** `DELETE FROM chunks WHERE embed_model = <name>` then `executemany` INSERT.
-   Re-running after editing the corpus/settings is safe.
+2. `load_documents()` → optional **boilerplate strip** (`clean.py`, see below) → chunk every doc →
+   flat list of `(doc_id, source_path, chunk_index, text, token_count)`.
+3. **Idempotent replace:** `DELETE FROM chunks WHERE embed_model = <name>`, committed first.
+4. **Incremental batched embed + insert:** embed and `executemany`-INSERT in **128-chunk batches with
+   a commit per batch** — memory stays bounded on large corpora, and a mid-run crash (Ollama/Postgres
+   dropping) keeps all committed batches instead of losing every embedding. The first batch asserts
+   embedding dim == `EMBED_DIM`.
 5. **Build the BM25 index** over the just-written rows (`SELECT id, text ... ORDER BY id`) → persisted to
    `data/processed/bm25_index/<embed_model>/` with a `chunk_ids.json` mapping.
+
+**Boilerplate stripper (`clean.py`)**: normalizes lines (lowercase, collapsed whitespace, digits
+masked) and removes short lines (≤80 chars) that repeat across ≥40% of documents or ≥4× within one
+document — page headers/footers/running titles. On the 5-book ML corpus it removed **24,286** lines;
+skipped entirely for corpora of <3 documents. Unit-tested in `tests/test_clean.py`.
 
 The token counter is chosen by `_build_token_counter()`: bge-m3 tokenizer for `embed_provider=bge_m3`
 (falling back to approximate on any failure), else the approximate counter.
@@ -446,12 +456,24 @@ judge (Gemini, or RAGAS proper) on a networked machine, swap `LocalJudge`.
 
 ## 13. Limitations & future work
 
-- **Corpus/gold-set size.** Demonstrated on 8 docs → 40 chunks, 27 queries; recall@5/@10 saturate at 1.0,
-  so per-type numbers are noisy. Scale the corpus (drop files in `data/raw/` + re-ingest) and grow the gold
-  set to 30–50 for stable numbers.
-- **Self-judge bias.** The generation judge is the same local model family as the generator, which inflates
-  relevancy and adds noise. Swap in an independent judge (Gemini / RAGAS) on a networked box.
-- **LLM reranker ≠ cross-encoder.** A pointwise relevance proxy; slower and only scores `rerank_pool`
-  candidates. Use `RERANK_BACKEND=cross_encoder` when HF is reachable for the canonical reranker.
-- **Embedder A/B.** The `embed_model`-partitioned schema supports a bge-m3 vs alternate (e.g.
-  mxbai-embed-large) A/B; re-ingest under a second provider and re-run the configs to compare.
+Current scale: **5 ML books → 1,721 chunks**, **48-query gold set** (43 answerable / 5 unanswerable).
+Numbers in [EVAL_REPORT.md](EVAL_REPORT.md) / [EVAL_LOG.md](EVAL_LOG.md).
+
+- **Per-type gold-set n is small.** 36 factoid queries give stable numbers, but 5 paraphrase and
+  2 multi-hop are directional only — the ALL-query aggregates are the reliable headline. ~100 queries
+  would tighten per-type confidence.
+- **Self-judge bias.** The generation judge is the same model as the generator (`qwen2.5:7b` judging
+  itself), which inflates relevancy and adds noise. Swap `LocalJudge` for an independent judge
+  (Gemini / RAGAS) on a networked box for less biased absolute numbers; *relative* config comparisons
+  are less affected since both configs face the same judge.
+- **Refusal gate.** 1 of 5 unanswerable questions still gets answered under the best config (4/5
+  refused; dense alone is 2/5). A retrieval-score threshold gate before generation is the highest-value
+  next feature.
+- **Chunk ids are not stable across re-ingests** (`BIGSERIAL`), so any re-ingest invalidates
+  `gold_chunk_ids` and requires `authoring.py validate` / re-authoring. Content-hash chunk ids would
+  make the gold set survive re-ingests.
+- **Paraphrase/multi-hop retrieval** are the weakest query types; HyDE or query expansion is the
+  standard lever to try next, and structure-aware chunking (split on headings, prefix titles) should
+  help both.
+- **Embedder A/B.** The `embed_model`-partitioned schema supports a second embedder side-by-side;
+  only bge-m3 has been evaluated on the current corpus.

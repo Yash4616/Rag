@@ -91,12 +91,14 @@ context_recall (+0.16) and refusal (4/5 vs 2/5).
   (2 multi-hop, 5 paraphrase), so type-level numbers are directional — the ALL-query metrics are the
   reliable ones. ~100 queries would tighten per-type confidence.
 - **Self-judge bias.** The generation judge is the same local model family as the generator, which
-  inflates relevancy and adds noise; a stronger independent judge (Gemini / RAGAS) is wired-but-disabled
-  pending network access.
-- **Refusal robustness.** 2/3 on dense (see findings) — needs a relevance threshold / gate.
+  inflates relevancy and adds noise. No independent judge is implemented; `LocalJudge` is a small,
+  cleanly-swappable class, so adding a Gemini/RAGAS judge on a networked machine is a contained change.
+- **Refusal robustness.** 2/5 on dense, 4/5 with reranking (see findings) — needs a relevance
+  threshold / gate before generation to close the gap.
 - **Boilerplate stripping is heuristic.** It removed 24,286 short repeated lines generically (no
   corpus-specific rules); it can occasionally drop a short repeated heading. Content was verified intact.
-- **Latency.** On 6 GB VRAM the LLM judge is sequential; a full generation-eval run is minutes.
+- **Latency.** On 6 GB VRAM the LLM judge is sequential; a full generation-eval config
+  (43 answered + judged, 5 refusal checks) takes ~30 minutes.
 
 ## 6. Engineering notes (Windows / local)
 Non-obvious fixes that make the local stack run: psycopg async needs `WindowsSelectorEventLoopPolicy`;
@@ -108,7 +110,7 @@ Postgres; Ollama calls retry transient drops. Details in [TECHNICAL.md](TECHNICA
 ## 7. Reproduce
 ```bash
 docker compose up -d
-ollama pull qwen2.5:7b bge-m3
+ollama pull qwen2.5:7b && ollama pull bge-m3
 cp .env.example .env
 python -m app.ingest.pipeline
 python -m eval.run_eval --retrieval  --config hybrid_rerank

@@ -30,12 +30,12 @@ the core pipeline). Full design: `docs/TECHNICAL.md`. Results: `docs/EVAL_REPORT
 4. **sentence-transformers `CrossEncoder` segfaults** on this box → reranker reimplemented on **raw transformers** (`AutoModelForSequenceClassification`) in `app/rerank/cross_encoder.py`. Works.
 5. **PDF text has NUL/control bytes** → `app/ingest/loaders.sanitize()` strips them (Postgres TEXT rejects 0x00).
 6. **Network: HF large-file CDN is flaky** here (Xet). To fetch HF models use `curl -L -C - --retry-all-errors` into a local folder; the reranker lives in `models/bge-reranker-v2-m3/` and `RERANKER_MODEL` points there (offline at runtime). Ollama registry works fine.
-7. **Docker Desktop + Ollama keep dropping** (machine sleep / being quit). Re-launch: `Start-Process "C:\Program Files\Docker\Docker\Docker Desktop.exe"` then `docker compose up -d`; Ollama via `ollama serve` (or the tray app). `restart: unless-stopped` is set on the db container. **NOT yet hardened in code** — see Next steps.
+7. **Docker Desktop + Ollama keep dropping** (machine sleep / being quit). Re-launch: `Start-Process "C:\Program Files\Docker\Docker\Docker Desktop.exe"` then `docker compose up -d`; Ollama via `ollama serve` (or the tray app). `restart: unless-stopped` is set on the db container. **Hardened in code** (2026-07-17): `with_retry` on every Ollama call (`app/ollama_client.py`), sync-connect + async pool-open retries (`app/db.py`), incremental batched ingest — a live Postgres restart mid-eval was survived in production. Also: **check `.env` before evals** — `OLLAMA_LLM_MODEL` once drifted to `gemma3:4b` and nearly published incomparable numbers.
 
 ## Run commands (Windows / PowerShell; use the venv python directly)
 ```powershell
 docker compose up -d                                   # Postgres (wait for healthy)
-ollama pull qwen2.5:7b bge-m3                           # one-time
+ollama pull qwen2.5:7b ; ollama pull bge-m3             # one-time
 .\.venv\Scripts\python.exe -m app.ingest.pipeline      # ingest data/raw -> chunks + BM25
 .\.venv\Scripts\python.exe -m app.api.main             # API on :8000 (NOT uvicorn CLI)
 cd frontend; npm install; npm run dev                  # UI on :5173
